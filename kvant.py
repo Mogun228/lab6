@@ -82,16 +82,17 @@ class Reader:
     def take(self, n: int) -> bytes:
         """Вернуть следующие n байтов и сдвинуть курсор. Если байтов не хватает — LoadError."""
         # TODO 1.1  Подсказка: срез  self.data[self.pos : self.pos + n]
+        return self.data[self.pos: self.pos + n]
         raise NotImplementedError('Глава 1: Reader.take')
 
     def u8(self) -> int:
         """1 байт без знака (0…255)."""
-        # TODO 1.1
+        return int.from_bytes(self.take(1)[0])
         raise NotImplementedError('Глава 1: Reader.u8')
 
     def u16(self) -> int:
         """2 байта без знака, big-endian."""
-        # TODO 1.1  Подсказка: int.from_bytes(..., 'big')
+        return int.from_bytes(self.take(2), 'big')
         raise NotImplementedError('Глава 1: Reader.u16')
 
     def u32(self) -> int:

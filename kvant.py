@@ -175,7 +175,20 @@ def decode(code: bytes, pc: int):
     decode(bytes([0x2B, 0, 8, 1]), 0)      ->  ('CALL', [8, 1], 4)
     """
     # TODO 2.1  Не забудьте: i32 — со знаком (int.from_bytes(..., 'big', signed=True)).
-    raise NotImplementedError('Глава 2: decode')
+    op = code[pc]
+    if op not in OPCODES:
+        return None
+    name, form = OPCODES[op]
+    p = pc + 1
+    args = []
+    for t in form:
+        size = OPERAND_SIZE[t]
+        # прочитать code[p:p+size] как число (signed — только для 'i'), добавить в args
+        val = int.from_bytes(code[p:p + size], 'big', signed=(t == 'i'))
+        args.append(val)
+        p += size
+    return name, args, p
+
 
 
 def disassemble(cart: Cartridge) -> str:
@@ -190,7 +203,52 @@ def disassemble(cart: Cartridge) -> str:
     Неизвестный байт печатается как  ??      0x40  и разбор идёт дальше со следующего байта.
     """
     # TODO 2.2  Сделайте два прохода: сначала соберите адреса меток, потом печатайте.
-    raise NotImplementedError('Глава 2: disassemble')
+    mnem= {name: form for name, form in OPCODES.values()}
+    labels = {cart.entry}
+    pc = 0
+    while pc < len(cart.code):
+        res = decode(cart.code, pc)
+        if res is None:
+            pc += 1  # неизвестный байт — пропускаем 1 байт
+            continue
+        name, args, nxt = res
+        form = mnem[name]
+        for t, val in zip(form, args):
+            if t == 'a':
+                labels.add(val)
+        pc = nxt
+    lines = []
+    pc = 0
+    while pc < len(cart.code):
+        if pc in labels:
+            if pc == cart.entry:
+                lines.append(f'L_{pc:04X}:    ; точка входа')
+            else:
+                lines.append(f'L_{pc:04X}:')
+
+
+        res = decode(cart.code, pc)
+        if res is None:
+            lines.append(f'  {pc:04X}  ??      0x{cart.code[pc]:02X}')
+            pc += 1
+            continue
+        name, args, nxt = res
+        form = mnem[name]
+        parts = []
+        for t, val in zip(form, args):
+            if t == 'a':
+                parts.append(f'L_{val:04X}')
+            else:
+                parts.append(str(val))
+        opstr = ', '.join(parts)
+
+        line = f'  {pc:04X}  {name:<8}{opstr}'
+        if name == "PRINTS":
+            line += f"    ; {repr(cart.consts[args[0]])}"
+
+        lines.append(line)
+        pc = nxt
+    return '\n'.join(lines)
 
 
 # ════════════════════════════════════════════════════════════════════════

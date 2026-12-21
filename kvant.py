@@ -346,6 +346,15 @@ class Heap:
         # TODO 4.3  Проверить n (число, 1…4096), создать HeapObject, обновить
         #           used / peak / allocated, добавить в self.objects,
         #           записать в self.log (vm.steps, self.used, 'alloc').
+        if not(0 < n <4097):
+            raise VMError('размер должен быть 1…4096')
+        obj = HeapObject(n, fill)
+        self.used += n + 1
+        self.peak = max(self.peak, self.used)
+        self.allocated += 1
+        self.objects.append(obj)
+        self.log.append((vm.steps, self.used, 'alloc'))
+        return obj
         # TODO 6.3  Перед созданием: если не no_limit и used + (n+1) > capacity —
         #           self.collect(vm); если места всё равно нет — VMError('OUT OF MEMORY').
         raise NotImplementedError('Глава 4: Heap.alloc')
@@ -500,7 +509,12 @@ class VM:
         """Снять ССЫЛКУ на живой объект. Число — 'ожидалась ссылка';
         освобождённый объект — 'обращение к освобождённому объекту'."""
         # TODO 4.3
-        raise NotImplementedError('Глава 4: VM.pop_ref')
+        a = self.pop()
+        if not isinstance(a, HeapObject):
+            raise VMError('ожидалась ссылка')
+        if not a.alive:
+            raise VMError('обращение к освобождённому объекту')
+        return a
 
     # ── ГЛАВА 3: главный цикл ───────────────────────────────────────────
     def step(self):
@@ -664,11 +678,11 @@ class VM:
     # --- вывод и проверки ---
     def op_print(self, args):
         v=self.pop_int()
-        self.out.append(str(v))
+        self.write(str(v))
 
     def op_printc(self, args):
         v = self.pop_int()
-        self.out.append(chr(v))
+        self.write(chr(v))
 
     def op_assert(self, args):
         v = self.pop_int()
@@ -677,28 +691,72 @@ class VM:
 
     # --- глава 4: вызовы, куча, экран ---
     def op_call(self, args):
-        pass
+        if len(self.frames) >= FRAME_LIMIT:
+            raise VMError('слишком глубокая рекурсия')
+        n = args[1]
+        values = [self.pop() for _ in range(n)]
+        values.reverse()
+        f = Frame(ret=self.pc, base=len(self.stack))
+        f.locals[:n] = values
+        self.frames.append(f)
+        self.pc = args[0]
 
     def op_ret(self, args):
-        pass
+        f = self.frames[-1]
+        if len(self.frames) == 1:
+            raise VMError('RET из главной программы')
+        v = self.pop()
+        del self.stack[f.base:]
+        self.frames.pop()
+        self.pc = f.ret
+        self.push(v)
 
     def op_new(self, args):
-        pass
+        a = self.pop_int()
+        b = self.heap.alloc(a, self)
+        self.push(b)
 
     def op_getf(self, args):
-        pass
+        i = self.pop_int()
+        ref = self.pop_ref()
+        if i < 0 or i >= len(ref.items):
+            raise VMError('индекс вне границ')
+        self.push(ref.items[i])
 
     def op_setf(self, args):
-        pass
+        v = self.pop()
+        i = self.pop_int()
+        ref = self.pop_ref()
+        if i < 0 or i >= len(ref.items):
+            raise VMError('индекс вне границ')
+        ref.items[i] = v
 
     def op_len(self, args):
-        pass
+        ref = self.pop_ref()
+        self.push(len(ref.items))
 
     def op_meminfo(self, args):
-        pass
+        b = args[0]
+        if b == 0:
+            self.push(self.heap.gc_count)
+        elif b == 1:
+            self.push(self.heap.used)
+        elif b == 2:
+            self.push(self.heap.peak)
+        elif b == 3:
+            self.push(self.heap.capacity)
+        else:
+            raise VMError(f'неизвестный MEMINFO {b}')
 
     def op_pix(self, args):
-        pass
+        c = self.pop_int()
+        y = self.pop_int()
+        x = self.pop_int()
+        if not (0 <= x < 32) or not (0 <= y < 32):
+            raise VMError('координаты вне экрана')
+        if not (0 <= c < 8):
+            raise VMError('цвет вне диапазона 0…7')
+        self.screen[y][x] = c
 
 
     # ── ГЛАВА 6: корни ──────────────────────────────────────────────────

@@ -25,6 +25,7 @@ import hashlib
 import os
 import sys
 import time
+from calendar import error
 from dataclasses import dataclass, field
 
 # Чтобы русские буквы нормально печатались в консоли Windows.
@@ -261,19 +262,31 @@ def wrap32(x: int) -> int:
     wrap32(2**31) -> -2147483648      wrap32(65536 * 65536) -> 0
     """
     # TODO 3.1  Подсказка: x & 0xFFFFFFFF, а потом разберитесь со знаком.
-    raise NotImplementedError('Глава 3: wrap32')
+
+    u = x & 0xFFFFFFFF
+    if u >= 0x80000000:
+        return u - 0x100000000
+    return u
 
 
 def java_div(a: int, b: int) -> int:
     """Частное, округлённое К НУЛЮ:  java_div(-7, 2) -> -3   (а -7 // 2 в Python = -4!)."""
     # TODO 3.2  b == 0 -> raise VMError('деление на ноль')
-    raise NotImplementedError('Глава 3: java_div')
+    if b==0:
+        raise VMError('деление на ноль')
+    q = abs(a) // abs(b)
+    if (a <0 or b< 0) and not(a <0 and b< 0):
+        q=-q
+    return wrap32(q)
+
 
 
 def java_mod(a: int, b: int) -> int:
     """Остаток со знаком делимого:  a - b * java_div(a, b).   java_mod(-7, 2) -> -1."""
     # TODO 3.2
-    raise NotImplementedError('Глава 3: java_mod')
+    u=a - b * java_div(a, b)
+    return wrap32(u)
+
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -461,17 +474,27 @@ class VM:
     def push(self, v):
         """Положить значение на стек. Больше STACK_LIMIT — VMError('переполнение стека')."""
         # TODO 3.3
-        raise NotImplementedError('Глава 3: VM.push')
+        if len(self.stack) > STACK_LIMIT:
+            raise VMError('переполнение стека')
+        self.stack.append(v)
+
 
     def pop(self):
         """Снять значение. Если стек не выше дна текущего кадра — VMError('стек пуст')."""
         # TODO 3.3  Дно — self.frame.base
-        raise NotImplementedError('Глава 3: VM.pop')
+        if len(self.stack) <= self.frame.base:
+            raise VMError('стек пуст')
+        return self.stack.pop()
+
 
     def pop_int(self) -> int:
         """Снять ЧИСЛО. Если там ссылка — VMError('ожидалось число')."""
         # TODO 3.3
-        raise NotImplementedError('Глава 3: VM.pop_int')
+        v = self.pop()
+        if isinstance(v, int):
+            return v
+        else:
+            raise VMError('ожидалось число')
 
     def pop_ref(self) -> HeapObject:
         """Снять ССЫЛКУ на живой объект. Число — 'ожидалась ссылка';
@@ -493,7 +516,20 @@ class VM:
            VMError(f'pc={pc:04X} {мнемоника}: {msg}') — чтобы было видно, где упало.
         """
         # TODO 3.4
-        raise NotImplementedError('Глава 3: VM.step')
+        pc = self.pc
+        res = decode(self.code, pc)
+        if res is None:
+            raise VMError(f'pc={pc:04X}: неизвестная команда 0x{self.code[pc]:02X}')
+        name, args, nxt = res
+        if name not in self.handlers:
+            raise VMError(f'pc={pc:04X}: неизвестная команда 0x{self.code[pc]:02X}')
+        self.steps += 1
+        self.pc = nxt
+        handler = self.handlers[name]
+        try:
+            handler(args)
+        except VMError as e:
+            raise VMError(f'pc={pc:04X} {name}: {e}') from None
 
     # ── обработчики команд ──────────────────────────────────────────────
     # Каждый получает список операндов args (может быть пустым).
@@ -510,7 +546,6 @@ class VM:
 
     def op_halt(self, args):
         self.halted = True
-
     # TODO 3.5  Напишите остальные обработчики. Имена: op_pop, op_dup, op_swap,
     #   op_add, op_sub, op_mul, op_div, op_mod, op_neg, op_eq, op_lt, op_gt, op_not,
     #   op_load, op_store, op_gload, op_gstore, op_jmp, op_jz, op_jnz,
@@ -523,6 +558,148 @@ class VM:
     #       b = self.pop_int()          # вершина — второй операнд!
     #       a = self.pop_int()
     #       self.push(wrap32(a + b))
+    def _binary(self,f):
+        b = self.pop_int()
+        a = self.pop_int()
+        self.push(wrap32(f(a,b)))
+    def op_pop(self, args):
+        self.pop()
+
+    def op_dup(self, args):
+        v = self.pop()
+        self.push(v)
+        self.push(v)
+
+    def op_swap(self, args):
+        v = self.pop()
+        uv = self.pop()
+        self.push(v)
+        self.push(uv)
+
+    # --- арифметика ---
+    def op_add(self, args):
+        self._binary(lambda a, b: a + b)
+
+    def op_sub(self, args):
+        self._binary(lambda a, b: a - b)
+
+    def op_mul(self, args):
+        self._binary(lambda a, b: a * b)
+
+    def op_div(self, args):
+        self._binary(java_div)
+
+    def op_mod(self, args):
+        self._binary(java_mod)
+
+    def op_lt(self, args):
+        self._binary(lambda a, b: 1 if a < b else 0)
+
+    def op_gt(self, args):
+        self._binary(lambda a, b: 1 if a > b else 0)
+
+    def op_neg(self, args):
+        v = self.pop_int()
+        self.push(wrap32(-v))
+
+    # --- сравнения и логика ---
+    def op_eq(self, args):
+        b = self.pop()
+        a = self.pop()
+        if isinstance(a, int) and isinstance(b, int):
+            res = 1 if a == b else 0
+        elif isinstance(a, HeapObject) and isinstance(b, HeapObject):
+            res = 1 if a is b else 0
+        else:
+            res = 0
+        self.push(res)
+
+    def op_not(self, args):
+        a = self.pop_int()
+        self.push(1 if a == 0 else 0)
+
+    # --- переменные ---
+    def op_load(self, args):
+        b = args[0]
+        if not(0 <= b < len(self.frame.locals)):
+            raise VMError(f'нет локальной переменной L[{b}]')
+        d= self.frame.locals[b]
+        self.push(d)
+
+    def op_store(self, args):
+        b = args[0]
+        if not(0 <= b < len(self.frame.locals)):
+            raise VMError(f'нет локальной переменной L[{b}]')
+        v = self.pop()
+        self.frame.locals[b] = v
+
+    def op_gload(self, args):
+        b = args[0]
+        if not (0 <= b < len(self.globals)):
+            raise VMError(f'нет глобальной переменной G[{b}]')
+        self.push(self.globals[b])
+
+
+    def op_gstore(self, args):
+        b = args[0]
+        if not (0 <= b < len(self.globals)):
+            raise VMError(f'нет глобальной переменной G[{b}]')
+        v = self.pop()
+        self.globals[b] = v
+
+    # --- переходы ---
+    def op_jmp(self, args):
+        self.pc = args[0]
+
+    def op_jz(self, args):
+        v = self.pop()
+        if isinstance(v, int) and v == 0:
+            self.pc = args[0]
+
+    def op_jnz(self, args):
+        v = self.pop()
+        if not (isinstance(v, int) and v == 0):
+            self.pc = args[0]
+
+    # --- вывод и проверки ---
+    def op_print(self, args):
+        v=self.pop_int()
+        self.out.append(str(v))
+
+    def op_printc(self, args):
+        v = self.pop_int()
+        self.out.append(chr(v))
+
+    def op_assert(self, args):
+        v = self.pop_int()
+        if v!=1:
+            raise VMError(f'ASSERT {args[0]}')
+
+    # --- глава 4: вызовы, куча, экран ---
+    def op_call(self, args):
+        pass
+
+    def op_ret(self, args):
+        pass
+
+    def op_new(self, args):
+        pass
+
+    def op_getf(self, args):
+        pass
+
+    def op_setf(self, args):
+        pass
+
+    def op_len(self, args):
+        pass
+
+    def op_meminfo(self, args):
+        pass
+
+    def op_pix(self, args):
+        pass
+
 
     # ── ГЛАВА 6: корни ──────────────────────────────────────────────────
     def roots(self):
